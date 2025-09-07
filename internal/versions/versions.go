@@ -116,21 +116,12 @@ func UseVersion(version string, saveTarget string) error {
 		return err
 	}
 
-	cur := paths.CurrentSymlink()
-	// On Windows, make a copy of the directory by removing current and
-	// copying files (simpler than symlinks for a prototype).
-	// Remove existing current
-	os.RemoveAll(cur)
-
-	// copy directory
-	if err := copyDir(src, cur); err != nil {
+	// write active marker (no 'current' copy): proxy resolves versions at runtime
+	selName := filepath.Base(src)
+	activePath := paths.ActiveVersionFile()
+	if err := os.WriteFile(activePath, []byte(selName), 0644); err != nil {
 		return err
 	}
-
-	// write active marker so 'list' can show which version is active
-	selName := filepath.Base(src)
-	activePath := filepath.Join(paths.RootDir(), "active_version")
-	_ = os.WriteFile(activePath, []byte(selName), 0644)
 
 	// optionally save into project package.json or .nodeman
 	if saveTarget != "" {
@@ -148,6 +139,14 @@ func UseVersion(version string, saveTarget string) error {
 	// Generate proxy shims so the system PATH can point to our shims dir.
 	if err := proxy.Generate(); err != nil {
 		return fmt.Errorf("failed to generate proxy shims: %w", err)
+	}
+
+	// Generate shims for any globally-installed npm binaries so they are
+	// visible on PATH (they live under the active version directory).
+	vdir := filepath.Join(paths.VersionsDir(), selName)
+	if err := proxy.RefreshBinShims(vdir); err != nil {
+		// non-fatal, warn
+		fmt.Fprintln(os.Stderr, "warning: failed to refresh binary shims:", err)
 	}
 
 	return nil

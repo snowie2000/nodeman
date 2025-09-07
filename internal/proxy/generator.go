@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"nodeman/internal/paths"
 )
@@ -85,9 +86,8 @@ func Generate() error {
 		proxyBase := filepath.Base(binPath)
 		npmPath := filepath.Join(shims, "npm")
 		npxPath := filepath.Join(shims, "npx")
-		npmSh := fmt.Sprintf("#!/bin/sh\nexec \"%s\" npm \"$@\"\n", filepath.Join("$(dirname", "$0)", proxyBase))
-		// The above attempt to use $(dirname $0) in Go string is awkward; instead write a robust wrapper
-		npmSh = "#!/bin/sh\nPROGDIR=$(cd \"$(dirname \"$0\")\" && pwd)\nexec \"$PROGDIR/" + proxyBase + "\" npm \"$@\"\n"
+		// robust wrapper that resolves the proxy binary next to the shim
+		npmSh := "#!/bin/sh\nPROGDIR=$(cd \"$(dirname \"$0\")\" && pwd)\nexec \"$PROGDIR/" + proxyBase + "\" npm \"$@\"\n"
 		npxSh := "#!/bin/sh\nPROGDIR=$(cd \"$(dirname \"$0\")\" && pwd)\nexec \"$PROGDIR/" + proxyBase + "\" npx \"$@\"\n"
 		if err := os.WriteFile(npmPath, []byte(npmSh), 0755); err != nil {
 			return fmt.Errorf("failed to write %s: %w", npmPath, err)
@@ -117,4 +117,124 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Sync()
+}
+
+// RefreshBinShims scans the active version directory and creates wrapper
+// shims in the shims directory for binaries that npm installs globally
+// (e.g. <cur>/bin and <cur>/lib/node_modules/.bin). This makes globally
+// installed package CLIs available on the PATH which points at the shims
+// directory.
+func RefreshBinShims(cur string) error {
+	shims := paths.ShimsDir()
+	if err := os.MkdirAll(shims, 0755); err != nil {
+		return err
+	}
+
+	// track newly created shims so the caller/user can see what changed
+	var created []string
+
+	// platform-specific global binary locations
+	var dirs []string
+	if runtime.GOOS == "windows" {
+		// On Windows, global npm-installed shims often live alongside npm/node
+		// in the root of the Node installation. Also consider node_modules/.bin.
+		dirs = []string{cur, filepath.Join(cur, "node_modules", ".bin")}
+	} else {
+		// On Unix-like systems, global binaries typically live under bin and
+		// lib/node_modules/.bin inside the installation prefix.
+		curBin := filepath.Join(cur, "bin")
+		nmBin := filepath.Join(cur, "lib", "node_modules", ".bin")
+		dirs = []string{curBin, nmBin}
+	}
+	for _, d := range dirs {
+		fi, err := os.Stat(d)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			srcPath := filepath.Join(d, name)
+
+			if runtime.GOOS == "windows" {
+				// only consider .exe and .cmd files
+				lname := strings.ToLower(name)
+				if !(strings.HasSuffix(lname, ".exe") || strings.HasSuffix(lname, ".cmd")) {
+					continue
+				}
+				// skip npm and npx: those shims are managed by Generate()
+				baseNoExt := strings.TrimSuffix(strings.TrimSuffix(lname, ".exe"), ".cmd")
+				if baseNoExt == "npm" || baseNoExt == "npx" {
+					continue
+				}
+				proxyExe := "nodeman-proxy.exe"
+				proxyPath := filepath.Join(shims, proxyExe)
+				if strings.HasSuffix(lname, ".exe") {
+					// create an exe shim by copying the proxy binary to the target name
+					dest := filepath.Join(shims, name)
+					if _, err := os.Stat(dest); err == nil {
+						// already exists, skip
+					} else {
+						if err := copyFile(proxyPath, dest); err != nil {
+							return err
+						}
+						created = append(created, dest)
+					}
+				} else {
+					// .cmd: create a cmd wrapper that forwards to the proxy with the
+					// tool name (without extension)
+					tool := strings.TrimSuffix(name, ".cmd")
+					dest := filepath.Join(shims, name)
+					if _, err := os.Stat(dest); err == nil {
+						// already exists, skip
+					} else {
+						content := fmt.Sprintf("@echo off\r\n%%~dp0\\%s %s %%*\r\n", proxyExe, tool)
+						if err := os.WriteFile(dest, []byte(content), 0644); err != nil {
+							return err
+						}
+						created = append(created, dest)
+					}
+				}
+			} else {
+				// unix: only consider files with executable bit set
+				fi, err := os.Stat(srcPath)
+				if err != nil {
+					continue
+				}
+				if fi.Mode()&0111 == 0 {
+					continue
+				}
+				// skip npm and npx wrappers (managed by Generate)
+				if name == "npm" || name == "npx" {
+					continue
+				}
+				// create a shell wrapper that calls the proxy in the same shims dir
+				dest := filepath.Join(shims, name)
+				if _, err := os.Stat(dest); err == nil {
+					// already exists, skip
+					continue
+				}
+				sh := "#!/bin/sh\n"
+				sh += "PROGDIR=$(cd \"$(dirname \"$0\")\" && pwd)\n"
+				sh += fmt.Sprintf("exec \"$PROGDIR/nodeman-proxy\" %s \"$@\"\n", name)
+				if err := os.WriteFile(dest, []byte(sh), 0755); err != nil {
+					return err
+				}
+				created = append(created, dest)
+			}
+		}
+	}
+	if len(created) > 0 {
+		fmt.Println("created shims:")
+		for _, p := range created {
+			fmt.Println(" -", p)
+		}
+	}
+	return nil
 }

@@ -16,13 +16,17 @@ func main() {
 		tool = tool[:len(tool)-4]
 	}
 	args := os.Args[1:]
-	// If the wrapper script invoked the proxy with the tool name as the first
-	// argument (e.g. npm.cmd -> nodeman-proxy.exe npm <args>), treat that as
-	// the intended tool and shift the args.
-	if len(args) > 0 {
-		first := args[0]
-		if first == "node" || first == "npm" || first == "npx" {
-			tool = first
+	// If the wrapper script invoked the proxy with the tool name as the
+	// first argument (e.g. npm.cmd -> nodeman-proxy.exe npm <args>), treat
+	// that first arg as the intended tool and shift the args. Do this for
+	// any tool name when the running binary is the proxy itself.
+	proxyBase := "nodeman-proxy"
+	if runtime.GOOS == "windows" {
+		proxyBase = proxyBase + ".exe"
+	}
+	if strings.EqualFold(filepath.Base(os.Args[0]), proxyBase) {
+		if len(args) > 0 {
+			tool = args[0]
 			args = args[1:]
 		}
 	}
