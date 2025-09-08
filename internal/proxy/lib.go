@@ -48,21 +48,6 @@ func Run(tool string, args []string) error {
 			return runExecFromDir(tool, args, tgt)
 		}
 
-		// Tool not found in the active project version. Offer to install it
-		// globally into that version using npm (assume package name == tool).
-		fmt.Fprintf(os.Stderr, "%s not found in project node %s. Install globally into this version? [Y/n]: ", tool, v)
-		rdr := bufio.NewReader(os.Stdin)
-		line, _ := rdr.ReadString('\n')
-		line = strings.TrimSpace(line)
-		if line == "" || strings.ToLower(line) == "y" || strings.ToLower(line) == "yes" {
-			// run npm install -g <tool> inside the target version
-			if err := runExecFromDir("npm", []string{"install", "-g", tool}, tgt); err != nil {
-				return fmt.Errorf("failed to install %s: %w", tool, err)
-			}
-			// refresh shims so the new binary appears in shims
-			_ = RefreshBinShims(tgt)
-			return runExecFromDir(tool, args, tgt)
-		}
 		return fmt.Errorf("%s not found in project node %s", tool, v)
 	}
 
@@ -75,18 +60,6 @@ func Run(tool string, args []string) error {
 	}
 	// if the tool exists in the current active version, run it
 	if existsInVersion(tool, cur) {
-		return runExec(tool, args, cur)
-	}
-	// otherwise prompt to install into the current version
-	fmt.Fprintf(os.Stderr, "%s not found in current node %s. Install globally into this version? [Y/n]: ", tool, cur)
-	rdr := bufio.NewReader(os.Stdin)
-	line, _ := rdr.ReadString('\n')
-	line = strings.TrimSpace(line)
-	if line == "" || strings.ToLower(line) == "y" || strings.ToLower(line) == "yes" {
-		if err := runExecFromDir("npm", []string{"install", "-g", tool}, cur); err != nil {
-			return fmt.Errorf("failed to install %s: %w", tool, err)
-		}
-		_ = RefreshBinShims(cur)
 		return runExec(tool, args, cur)
 	}
 	return fmt.Errorf("%s not found in current node %s", tool, cur)
