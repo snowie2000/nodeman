@@ -1,8 +1,10 @@
 package versions
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -118,10 +120,6 @@ func UseVersion(version string, saveTarget string) error {
 
 	// write active marker (no 'current' copy): proxy resolves versions at runtime
 	selName := filepath.Base(src)
-	activePath := paths.ActiveVersionFile()
-	if err := os.WriteFile(activePath, []byte(selName), 0644); err != nil {
-		return err
-	}
 
 	// optionally save into project package.json or .nodeman
 	if saveTarget != "" {
@@ -133,6 +131,11 @@ func UseVersion(version string, saveTarget string) error {
 			_ = os.WriteFile(dot, []byte("version="+selName), 0644)
 		default:
 			// unsupported target ignored
+		}
+	} else {
+		activePath := paths.ActiveVersionFile()
+		if err := os.WriteFile(activePath, []byte(selName), 0644); err != nil {
+			return err
 		}
 	}
 
@@ -250,4 +253,64 @@ func writePackageNodeVersion(v string) error {
 		return err
 	}
 	return os.WriteFile(pkgPath, out, 0644)
+}
+
+func getDotNodemanVersion() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
+	// (top-level wrapper added below)
+	for {
+		cand := filepath.Join(dir, ".nodeman")
+		if _, err := os.Stat(cand); err == nil {
+			// read file
+			b, err := os.ReadFile(cand)
+			if err != nil {
+				return ""
+			}
+			// try JSON first
+			var m map[string]string
+			if err := json.Unmarshal(b, &m); err == nil {
+				if v, ok := m["version"]; ok {
+					return v
+				}
+				if v, ok := m["node"]; ok {
+					return v
+				}
+			}
+			// fallback to simple key=value lines
+			rd := bufio.NewReader(strings.NewReader(string(b)))
+			for {
+				line, err := rd.ReadString('\n')
+				if err != nil && err != io.EOF {
+					break
+				}
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "#") || line == "" {
+					if err == io.EOF {
+						break
+					}
+					continue
+				}
+				if kv := strings.SplitN(line, "=", 2); len(kv) == 2 {
+					key := strings.TrimSpace(kv[0])
+					val := strings.TrimSpace(kv[1])
+					if key == "version" || key == "node" {
+						return val
+					}
+				}
+				if err == io.EOF {
+					break
+				}
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }

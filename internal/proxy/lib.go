@@ -113,7 +113,45 @@ func existsInVersion(tool string, cur string) bool {
 	return false
 }
 
+func getPackageNodeVersion() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
+	// (top-level wrapper added below)
+	pkgPath := filepath.Join(dir, "package.json")
+	var data map[string]interface{}
+	if b, err := os.ReadFile(pkgPath); err == nil {
+		// attempt to parse
+		if err := json.Unmarshal(b, &data); err != nil {
+			// fallback: overwrite
+			data = map[string]interface{}{}
+		}
+	} else {
+		data = map[string]interface{}{}
+	}
+	engines, _ := data["engines"].(map[string]interface{})
+	if engines == nil {
+		return ""
+	}
+	if ver, ok := engines["node"].(string); ok {
+		return ver
+	}
+	return ""
+}
+
 func findProjectVersion() string {
+	if v := getPackageNodeVersion(); v != "" {
+		return v
+	}
+	if v := getDotNodemanVersion(); v != "" {
+		return v
+	}
+	return ""
+}
+
+func getDotNodemanVersion() string {
 	dir, err := os.Getwd()
 	if err != nil {
 		return ""
