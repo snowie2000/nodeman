@@ -113,6 +113,10 @@ func existsInVersion(tool string, cur string) bool {
 	return false
 }
 
+func getEnvNodeVersion() string {
+	return os.Getenv("NODEMAN_NODE_VERSION")
+}
+
 func getPackageNodeVersion() string {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -142,6 +146,9 @@ func getPackageNodeVersion() string {
 }
 
 func findProjectVersion() string {
+	if v := getEnvNodeVersion(); v != "" {
+		return v
+	}
 	if v := getPackageNodeVersion(); v != "" {
 		return v
 	}
